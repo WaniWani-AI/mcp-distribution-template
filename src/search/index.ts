@@ -4,6 +4,11 @@ import { wani } from "../lib/waniwani.js";
 
 // ---------- search tool ----------
 //
+// Each result carries `id`, `title` and `url`, the shape OpenAI's search and
+// fetch standard asks for, so ChatGPT can cite it and a plugin qualifies as a
+// company knowledge source. The passage itself rides along as `content`.
+// https://developers.openai.com/api/docs/mcp
+//
 // Semantic search over the knowledge base configured for this environment in
 // WaniWani. Use this for general questions about the product or service rather
 // than personalized flows.
@@ -76,7 +81,25 @@ export type SearchOptions = {
 	 */
 	invoking?: string;
 	invoked?: string;
+	/**
+	 * The citation URL for a passage. ChatGPT makes a `search` result into a
+	 * citation only when its `url` is a non-empty string, so this is what puts
+	 * source links under an answer.
+	 * https://developers.openai.com/api/docs/mcp#citation-behavior
+	 *
+	 * Unset reads `metadata.url`, which suits a corpus ingested one file per
+	 * page. An app that packs many pages into one file keeps the URL in the
+	 * passage text instead, and says here how to find it. A passage this returns
+	 * nothing for still comes back, without a `url`.
+	 */
+	cite?: (passage: Passage) => string | undefined;
 };
+
+/** What `wani.kb.search` resolves to, named so the outcome type can be written. */
+type KbResults = Awaited<ReturnType<typeof wani.kb.search>>;
+
+/** One passage as the knowledge base returns it. */
+export type Passage = KbResults[number];
 
 const inputSchema = {
 	query: z
@@ -90,6 +113,18 @@ const outputSchema = {
 	results: z
 		.array(
 			z.object({
+				id: z
+					.string()
+					.describe(
+						"Stable identifier: the citation URL, or the source and heading.",
+					),
+				title: z
+					.string()
+					.describe("Human-readable title, the passage heading."),
+				url: z
+					.string()
+					.optional()
+					.describe("Canonical URL to cite, when the passage has one."),
 				heading: z.string(),
 				content: z.string(),
 				source: z
@@ -127,9 +162,6 @@ function kbOptions({
 		...(metadata !== undefined && { metadata }),
 	};
 }
-
-/** What `wani.kb.search` resolves to, named so the outcome type can be written. */
-type KbResults = Awaited<ReturnType<typeof wani.kb.search>>;
 
 /** The passages, or none — the failure is logged for the operator and dropped. */
 function passagesOf(outcome: { results: KbResults } | { error: unknown }) {
@@ -226,11 +258,18 @@ export function searchTool(options: SearchOptions = {}) {
 				};
 			}
 
-			const passages = results.map((r) => ({
-				heading: r.heading,
-				content: r.content,
-				...(options.includeSources && { source: r.source }),
-			}));
+			const cite = options.cite ?? ((p: Passage) => p.metadata?.url);
+			const passages = results.map((r) => {
+				const url = cite(r) || undefined;
+				return {
+					id: url ?? `${r.source}#${r.heading}`,
+					title: r.heading,
+					...(url && { url }),
+					heading: r.heading,
+					content: r.content,
+					...(options.includeSources && { source: r.source }),
+				};
+			});
 
 			// The preamble frames the passages, so it has to lead. Empty or unset, it
 			// drops out and the shape is what it always was.
@@ -239,7 +278,7 @@ export function searchTool(options: SearchOptions = {}) {
 				passages
 					.map(
 						(p) =>
-							`**${p.heading}**${p.source ? ` · ${p.source}` : ""}\n${p.content}`,
+							`**${p.heading}**${p.source ? ` · ${p.source}` : ""}${p.url ? `\n${p.url}` : ""}\n${p.content}`,
 					)
 					.join("\n\n---\n\n"),
 			]

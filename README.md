@@ -184,6 +184,11 @@ it at runtime. Requires `WANIWANI_API_KEY`. Tune retrieval via the search
 options in [`src/search/index.ts`](src/search/index.ts) (`topK`, `minScore`,
 `metadata`), and delete `src/search/` if you don't need it.
 
+Each result carries `id`, `title` and `url` in the shape of OpenAI's
+[search and fetch standard](https://developers.openai.com/api/docs/mcp), and
+ChatGPT cites a result only when its `url` is set. The URL comes from the
+passage's `metadata.url`; an app that stores it elsewhere passes `cite`.
+
 ## Analytics
 
 `withWaniwani(server)` wraps every registered tool to report calls to WaniWani.
